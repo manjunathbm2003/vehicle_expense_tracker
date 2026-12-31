@@ -1,12 +1,13 @@
 # Vehicle Expense Tracker
 
-Real mileage, service history, reminders and a mod wishlist for your bike.
+Real mileage, service history, reminders and a mod wishlist for your bikes and cars.
 
 ```
 frontend/          The screens (plain HTML, CSS and JavaScript, no build step)
   index.html
   style.css
   js/app.js        Screens, forms and one-tap entry
+  js/vehicles.js   Brands, models and starting reminders for bikes and cars
   js/quick.js      Understands lines such as "500 840 full"
   js/calc.js       Mileage, odometer guesses and reminders
   js/store.js      Saves to the backend, or to Claude when opened there

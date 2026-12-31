@@ -14,7 +14,17 @@ const maybe = (t) => t.nullish();
 
 export const itemId = id;
 export const item = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('bike'), name: text(60).min(1), odo: km, odoDate: date, monthly: maybe(km) }),
+  // "bike" means any vehicle. Entries from before cars were supported have no type.
+  z.object({
+    kind: z.literal('bike'),
+    type: maybe(z.enum(['bike', 'car'])),
+    brand: maybe(text(30)),
+    model: maybe(text(40)),
+    name: text(60).min(1),
+    odo: km,
+    odoDate: date,
+    monthly: maybe(km),
+  }),
   z.object({ kind: z.literal('odo'), bike: id, date, km }),
   z.object({
     kind: z.literal('fuel'),

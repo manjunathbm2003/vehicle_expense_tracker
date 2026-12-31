@@ -1,8 +1,8 @@
 // Turns one typed, spoken or pasted line into an entry. Runs on the device, no AI needed.
 //   "500"  "500 840 full"  "petrol 510 at 9089 km"  "chain lube 120"  "wish crash guard 1800"
 import { expandOdo } from './calc.js';
-const FUEL = /\b(petrol|fuel|filled|fill|full tank|tank|hpcl|iocl|bpcl|indian ?oil|bharat petroleum|hindustan petroleum|nayara|shell)\b/;
-const DULL = new Set(['change', 'check', 'replacement', 'renewal', 'and', 'bike', 'general', 'the', 'certificate']);
+const FUEL = /\b(petrol|diesel|fuel|filled|fill|full tank|tank|hpcl|iocl|bpcl|indian ?oil|bharat petroleum|hindustan petroleum|nayara|shell)\b/;
+const DULL = new Set(['change', 'check', 'replacement', 'renewal', 'and', 'bike', 'car', 'general', 'the', 'certificate']);
 const words = (s) => (s.toLowerCase().match(/[a-z]+/g) || []).map((w) => (w.length > 3 && !w.endsWith('ss') ? w.replace(/s$/, '') : w));
 
 export function matchTasks(text, tasks) {

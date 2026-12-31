@@ -1,6 +1,7 @@
 import { iso, today, dt, days, addTo, mileage, readings, rate, kmOn, dateAt, expandOdo, due } from './calc.js';
 import { parseQuick, matchTasks } from './quick.js';
 import { openStore, inClaude } from './store.js';
+import { TYPES, MODELS, START } from './vehicles.js';
 
 /* ---------- state ---------- */
 const $ = (i) => document.getElementById(i),
@@ -15,8 +16,6 @@ const fd = (s) =>
   });
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 let all = new Map(),
-  live = new Map(),
-  demo = false,
   ready = false,
   cur = null,
   photos = false,
@@ -30,6 +29,19 @@ try {
 } catch {}
 const bikes = () => [...all.values()].filter((x) => x.kind === 'bike').sort((a, b) => a.name.localeCompare(b.name));
 const bike = () => (all.get(cur)?.kind === 'bike' ? all.get(cur) : bikes()[0]);
+/* Vehicles saved before cars were supported have no type. */
+const typeOf = (b) => (b?.type === 'car' ? 'car' : 'bike');
+const word = () => typeOf(bike());
+/* Runs a calculation for another vehicle than the open one. */
+const forVehicle = (id, fn) => {
+  const was = cur;
+  cur = id;
+  try {
+    return fn();
+  } finally {
+    cur = was;
+  }
+};
 const mine = (k) => {
   const b = bike();
   return [...all.values()].filter((x) => x.bike === b?.id && (!k || x.kind === k));
@@ -42,22 +54,12 @@ const kmFor = (date) => kmOn(date, readings(bike(), mine()), perDay());
 const odoNow = () => Math.max(lastOdo(), kmFor(today()));
 async function put(id, data) {
   const { id: _, ...d } = data;
-  if (demo) {
-    all.set(id, { ...d, id });
-    render();
-    return;
-  }
   await store.save(id, d);
 }
 async function putAll(list) {
   for (let i = 0; i < list.length; i += 4) await Promise.all(list.slice(i, i + 4).map(([id, d]) => put(id, d)));
 }
 async function del(id) {
-  if (demo) {
-    all.delete(id);
-    render();
-    return;
-  }
   await store.remove(id);
 }
 const why = (e) =>
@@ -88,20 +90,6 @@ function toast(m, ...acts) {
   tt = setTimeout(() => (t.hidden = true), 9000);
 }
 
-/* Starting intervals; every one can be edited. Km figures follow published Honda and Hero commuter schedules, washing is a habit. */
-const START = [
-  ['Engine oil change', 4000, 6, 'months'],
-  ['General service', 4000, 6, 'months'],
-  ['Chain wash and lube', 500],
-  ['Brake pads check', 4000],
-  ['Tyre tread check', 4000],
-  ['Air filter replacement', 12000],
-  ['Spark plug replacement', 16000],
-  ['Brake fluid change', null, 24, 'months'],
-  ['Bike wash', null, 15, 'days'],
-  ['Insurance renewal', null, 12, 'months'],
-  ['Pollution certificate (PUC)', null, 12, 'months'],
-];
 const CATS = ['Service', 'Parts and tyres', 'Washing', 'Mods', 'Insurance and papers', 'Other'];
 const catOf = (s) =>
   /wash$/i.test(s)
@@ -141,7 +129,7 @@ function amounts() {
   const l = Object.entries(c)
     .sort((a, b) => b[1] - a[1])
     .map((x) => +x[0]);
-  return [...new Set([...l, 200, 500])]
+  return [...new Set([...l, ...(word() === 'car' ? [1000, 2000] : [200, 500])])]
     .filter((a) => a > 0)
     .slice(0, 3)
     .sort((a, b) => a - b);
@@ -170,24 +158,26 @@ function tasks() {
     .filter((x) => x.r.state !== 'done')
     .sort((a, b) => (b.r.f ?? -1) - (a.r.f ?? -1));
 }
+/* The open tab of a vehicle's logbook, or null on the start page with all vehicles. */
+function page() {
+  const at = location.hash.slice(1);
+  if (at === 'feedback') return store.sendFeedback ? at : null;
+  return bike() && Object.hasOwn(V, at) ? at : null;
+}
 function head() {
-  const b = bike();
-  $('nav').hidden = !b;
+  const b = page() ? bike() : null;
+  $('nav').hidden = $('pick').hidden = $('stone').hidden = $('home').hidden = !b;
   const bs = bikes(),
     pk = $('pick');
-  pk.hidden = !b;
   if (!b) {
-    $('title').textContent = 'Bike mileage tracker';
-    $('figs').innerHTML = '<p style="margin-top:12px">Real km per litre, service history and what your bike needs next.</p>';
-    $('odo').textContent = '0';
-    $('sname').textContent = 'Your bike';
-    $('supd').textContent = 'Add bike';
+    $('title').textContent = bs.length ? 'Your vehicles' : 'Vehicle expense tracker';
+    $('figs').innerHTML = `<p style="margin-top:12px">${bs.length ? 'Choose one to open its logbook.' : 'Real km per litre, service history and what your vehicles need next.'}</p>`;
     return;
   }
   pk.innerHTML =
     bs.map((x) => `<option value="${esc(x.id)}"${x.id === b.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('') +
-    '<option value="+">Add another bike…</option><option value="~">Edit this bike…</option>' +
-    (!demo && store.logout ? '<option value="!">Sign out</option>' : '');
+    '<option value="+">Add another vehicle…</option><option value="~">Edit this vehicle…</option>' +
+    (store.logout ? '<option value="!">Sign out</option>' : '');
   $('title').textContent = b.name;
   const o = odoNow();
   $('odo').textContent = nf(o);
@@ -214,7 +204,7 @@ const V = {
       un = l.filter((x) => x.r.state === 'unset');
     const li = ({ t, r }) =>
       `<li><h3>${esc(t.name)}</h3><div class="${r.state === 'over' ? 'red' : 'mut'}">${{ over: 'Overdue', soon: 'Due soon', ok: '', unset: '' }[r.state]}</div><p class="mut" style="grid-column:1/-1">${r.state === 'unset' ? every(t) : leftText(r) + (r.when ? ', around ' + fd(r.when) : '') + (t.note ? '. ' + esc(t.note) : '')}</p>${r.state === 'unset' ? '' : `<div class="bar"><i class="${r.state}" style="width:${Math.min(100, r.f * 100)}%"></i></div>`}<div class="li-acts">${r.state === 'unset' ? `<button class="b s" data-a="task" data-id="${esc(t.id)}">Set when last done</button>` : `<button class="b s" data-a="done" data-id="${esc(t.id)}">Mark done</button><button class="b s" data-a="task" data-id="${esc(t.id)}">Edit</button>`}</div></li>`;
-    return `<section><div class="hd"><h2>What your bike needs</h2><button class="b s" data-a="task">Add reminder</button></div>${set.length ? `<ul class="list">${set.map(li).join('')}</ul>` : '<p class="note">Set when a job was last done, and its countdown starts here.</p>'}${un.length ? `<div class="hd"><h2>When were these last done?</h2><button class="b s" data-a="allnow">Count all from today</button></div><p class="mut">Each countdown starts once you fill this in. If you don't remember, count from today.</p><ul class="list">${un.map(li).join('')}</ul>` : ''}<p class="mut">The intervals are starting points. Your owner's manual has the right ones for your bike.</p></section>`;
+    return `<section><div class="hd"><h2>What your ${word()} needs</h2><button class="b s" data-a="task">Add reminder</button></div>${set.length ? `<ul class="list">${set.map(li).join('')}</ul>` : '<p class="note">Set when a job was last done, and its countdown starts here.</p>'}${un.length ? `<div class="hd"><h2>When were these last done?</h2><button class="b s" data-a="allnow">Count all from today</button></div><p class="mut">Each countdown starts once you fill this in. If you don't remember, count from today.</p><ul class="list">${un.map(li).join('')}</ul>` : ''}<p class="mut">The intervals are starting points. Your owner's manual has the right ones for your ${word()}.</p></section>`;
   },
   petrol() {
     const f = mine('fuel').sort((a, b) => newest(a, b) || (b.at || 0) - (a.at || 0)),
@@ -229,21 +219,21 @@ const V = {
       const pa = prev.reduce((a, x) => a + x.km, 0) / prev.reduce((a, x) => a + x.l, 0),
         drop = 1 - s.kmpl / pa;
       if (drop >= 0.1)
-        warn = `<p class="note warn">Your latest tank gave ${nf(drop * 100)}% less mileage than your earlier average. Check tyre pressure, chain and air filter.</p>`;
+        warn = `<p class="note warn">Your latest tank gave ${nf(drop * 100)}% less mileage than your earlier average. Check tyre pressure${word() === 'car' ? '' : ', chain'} and air filter.</p>`;
     }
     const info = m.avg
       ? `<p>Measured over ${nf(m.segs.reduce((a, x) => a + x.km, 0))} km between full tanks.</p>`
       : m.est
         ? `<p class="note">This is an estimate from ${m.est.fills} fills. It gets closer as you log more. Two full tanks with odometer readings give the exact figure.</p>`
         : `<p class="note">Mileage appears after two full tanks. With part fills you get an estimate after three, if the first and last have an odometer reading.</p>`;
-    return `<section><div class="hd"><h2>Mileage by tank</h2><button class="b s" data-a="fuel">Add petrol</button></div>${warn}${info}${last.length ? `<div class="chart">${last.map((x) => `<div><span>${fd(x.date)}</span><span class="bar"><i style="width:${(x.kmpl / mx) * 100}%"></i></span><b>${nf(x.kmpl, 1)} km/l</b></div>`).join('')}</div>` : ''}<h2>Petrol fills</h2>${f.length ? `<ul class="list">${f.map((x) => `<li><h3>${x.km != null ? nf(x.km) + ' km' : fd(x.date)}</h3><div class="num">${rs(x.amt)}</div><p class="mut">${x.km != null ? fd(x.date) + ', ' : ''}${nf(x.l, 2)} l at ₹${nf(x.amt / x.l, 2)}, ${x.full ? 'full tank' : 'part fill'}${x.missed ? ', earlier fill not logged' : ''}${by[x.id] ? `, ${nf(by[x.id].kmpl, 1)} km/l` : ''}</p><button class="b s" data-a="fuel" data-id="${esc(x.id)}">Edit</button></li>`).join('')}</ul>` : '<p class="mut">No petrol logged yet.</p>'}</section>`;
+    return `<section><div class="hd"><h2>Mileage by tank</h2><button class="b s" data-a="fuel">Add fuel</button></div>${warn}${info}${last.length ? `<div class="chart">${last.map((x) => `<div><span>${fd(x.date)}</span><span class="bar"><i style="width:${(x.kmpl / mx) * 100}%"></i></span><b>${nf(x.kmpl, 1)} km/l</b></div>`).join('')}</div>` : ''}<h2>Fuel fills</h2>${f.length ? `<ul class="list">${f.map((x) => `<li><h3>${x.km != null ? nf(x.km) + ' km' : fd(x.date)}</h3><div class="num">${rs(x.amt)}</div><p class="mut">${x.km != null ? fd(x.date) + ', ' : ''}${nf(x.l, 2)} l at ₹${nf(x.amt / x.l, 2)}, ${x.full ? 'full tank' : 'part fill'}${x.missed ? ', earlier fill not logged' : ''}${by[x.id] ? `, ${nf(by[x.id].kmpl, 1)} km/l` : ''}</p><button class="b s" data-a="fuel" data-id="${esc(x.id)}">Edit</button></li>`).join('')}</ul>` : '<p class="mut">No fuel logged yet.</p>'}</section>`;
   },
   history() {
     const s = mine('svc').sort(newest),
       f = mine('fuel'),
       from = addTo(today(), -12, 'months'),
-      tot = { Petrol: 0 };
-    f.filter((x) => x.date > from).forEach((x) => (tot.Petrol += x.amt));
+      tot = { Fuel: 0 };
+    f.filter((x) => x.date > from).forEach((x) => (tot.Fuel += x.amt));
     s.filter((x) => x.date > from).forEach((x) => (tot[x.cat] = (tot[x.cat] || 0) + x.cost));
     const r = Object.entries(tot)
         .filter((x) => x[1])
@@ -282,8 +272,8 @@ const V = {
 /* Only on your own server: the artifact inside Claude has no accounts. */
 V.feedback = () => {
   const me = store.me?.();
-  const back = bike() ? '' : '<p><a href="#due">Back</a></p>';
-  if (!me || demo) return `<section><h2>Tell us what to improve</h2><p>Sign in first, so we know whose bike log it is about.</p>${back}</section>`;
+  const back = bike() ? '' : '<p><a href="#">Back</a></p>';
+  if (!me) return `<section><h2>Tell us what to improve</h2><p>Sign in first, so we know whose log it is about.</p>${back}</section>`;
   return `<section>${back}<h2>Tell us what to improve</h2><form id="ff" class="plain"><label>What is it about?<select id="fk"><option value="idea">An idea</option><option value="bug">Something is broken</option><option value="other">Something else</option></select></label><label>Your feedback<textarea id="fm" rows="5" maxlength="2000" required></textarea></label><div class="row"><button class="b p">Send feedback</button></div></form>
     <h2>Your account</h2><p>Signed in as ${esc(me.email)}</p><label class="ck"><input type="checkbox" id="upd" ${me.updates ? 'checked' : ''}><span>Email me news and offers</span></label><div class="row"><button class="b s" data-a="logout">Sign out</button><button class="b s" data-a="delacct">Delete my account</button></div><p class="mut"><a href="privacy">Privacy</a></p>${me.admin ? owner() : ''}</section>`;
 };
@@ -305,7 +295,7 @@ async function loadAdmin() {
 }
 /* Asked once. Until someone says yes, they get no marketing email. */
 const ask = () =>
-  !demo && store.me?.()?.updates === null
+  store.me?.()?.updates === null
     ? '<div class="note ask"><p>Can we email you news and offers? You can change this later in Feedback.</p><div class="row"><button class="b s" data-a="updates" data-v="1">Yes, email me</button><button class="b s" data-a="updates">No thanks</button></div></div>'
     : '';
 const every = (t) => {
@@ -316,11 +306,11 @@ const every = (t) => {
 };
 /* The fast ways in: one tap, one line, or one photo. */
 const quick = () =>
-  `<div class="quick"><form id="qf"><input id="qt" aria-label="Quick entry" autocomplete="off" enterkeyhint="done" placeholder="500 840 full"><button class="b p">Log</button></form><p class="mut">Petrol amount, then the last 3 digits of the odometer if you like. Or type a job and its cost, such as "chain lube 120".</p><div class="row">${amounts()
-    .map((a) => `<button class="b" data-a="tap" data-amt="${a}">₹${a} petrol</button>`)
+  `<div class="quick"><form id="qf"><input id="qt" aria-label="Quick entry" autocomplete="off" enterkeyhint="done" placeholder="500 840 full"><button class="b p">Log</button></form><p class="mut">Fuel amount, then the last 3 digits of the odometer if you like. Or type a job and its cost, such as "${word() === 'car' ? 'car wash 300' : 'chain lube 120'}".</p><div class="row">${amounts()
+    .map((a) => `<button class="b" data-a="tap" data-amt="${a}">₹${a} fuel</button>`)
     .join(
       '',
-    )}${photos || demo ? `<label class="b">Photo of bill or odometer<input type="file" id="ph" accept="image/*" multiple${photos ? '' : ' disabled'}></label>` : ''}<button class="b" data-a="svc">Service or cost</button></div></div>`;
+    )}${photos ? `<label class="b">Photo of bill or odometer<input type="file" id="ph" accept="image/*" multiple></label>` : ''}<button class="b" data-a="svc">Service or cost</button></div></div>`;
 const GOOGLE =
   '<svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
 /* Google sends people back with ?login=... when signing in did not work. */
@@ -332,31 +322,40 @@ const loginNote =
   }[new URLSearchParams(location.search).get('login')] || '';
 if (location.search) history.replaceState(null, '', location.pathname + location.hash);
 const loginView = () =>
-  `<section id="login"><h2>Sign in to your logbook</h2>${loginNote ? `<p class="note" role="alert">${loginNote}</p>` : ''}${store.config().google ? `<p>Your log is saved to your account, so it is there on every phone and computer you use.</p><a class="b google" href="api/auth/google">${GOOGLE}Continue with Google</a>` : ''}${store.config().passwords ? passwordForm : ''}${store.config().google || store.config().passwords ? '' : '<p class="note">Sign-in is not set up yet. Please come back soon.</p>'}<p><button class="b s" data-a="demo">Look around with sample data</button></p><p class="mut"><a href="privacy">How we handle your data</a></p></section>`;
+  `<section id="login"><h2>Sign in to your logbook</h2>${loginNote ? `<p class="note" role="alert">${loginNote}</p>` : ''}${store.config().google ? `<p>Your log is saved to your account, so it is there on every phone and computer you use.</p><a class="b google" href="api/auth/google">${GOOGLE}Continue with Google</a>` : ''}${store.config().passwords ? passwordForm : ''}${store.config().google || store.config().passwords ? '' : '<p class="note">Sign-in is not set up yet. Please come back soon.</p>'}<p class="mut"><a href="privacy">How we handle your data</a></p></section>`;
 const passwordForm = `<form id="lf" class="plain"><label>Email<input id="l-e" type="email" autocomplete="email" required></label><label>Password<input id="l-p" type="password" autocomplete="current-password" minlength="10" required><small>At least 10 characters.</small></label><p class="red" id="l-err" role="alert" hidden></p><div class="row"><button class="b p" value="in">Sign in</button><button class="b" value="new">Create account</button></div></form>`;
+/* The start page: only the vehicles, and ways to add more. */
+function garage() {
+  const bs = bikes(),
+    can = store.canSave(),
+    off = can ? '' : ' disabled';
+  const card = (b) =>
+    forVehicle(b.id, () => {
+      const top = tasks().find((x) => x.r.state !== 'unset'),
+        over = top?.r.state === 'over',
+        model = [b.brand, b.model].filter(Boolean).join(' ');
+      return `<li><button class="veh" data-a="open" data-id="${esc(b.id)}"><b>${esc(b.name)}</b><span class="mut">${typeOf(b) === 'car' ? 'Car' : 'Bike'}${model && model !== b.name ? ', ' + esc(model) : ''}, ${odoNow() > lastOdo() ? 'about ' : ''}${nf(odoNow())} km</span>${top ? `<span class="${over ? 'red' : 'mut'}">${over ? 'Overdue' : 'Next'}: ${esc(top.t.name)}</span>` : ''}</button></li>`;
+    });
+  return `<section>${bs.length ? `<ul class="garage">${bs.map(card).join('')}</ul>` : '<h2>Add your first vehicle</h2><p>Choose its brand and model and enter the odometer reading. You can add as many vehicles as you like.</p>'}<div class="row"><button class="b${bs.length ? '' : ' p'}" data-a="add" data-type="bike"${off}>Add bike</button><button class="b${bs.length ? '' : ' p'}" data-a="add" data-type="car"${off}>Add car</button>${can && !bs.length ? '<button class="b" data-a="restore">Restore a backup</button>' : ''}</div>${can ? '' : '<p class="mut">Saving is not available in this view. Open the page while signed in to Claude to keep your own log.</p>'}${store.sendFeedback ? '<p><a href="#feedback">Feedback and account</a></p>' : ''}</section>`;
+}
 function render() {
   const b = $('banner');
-  b.hidden = !(demo || note);
-  b.innerHTML = demo
-    ? 'You are looking at sample data. Changes here are not saved. <button class="b s" data-a="exit" style="border-color:currentColor">Start with my bike</button>'
-    : esc(note);
-  if (login && !demo) {
-    $('nav').hidden = true;
+  b.hidden = !note;
+  b.textContent = note;
+  if (login) {
     all = new Map();
     head();
     if (!$('login')) $('view').innerHTML = loginView();
     return;
   }
-  if (!ready && !demo) return;
+  if (!ready) return;
   head();
   $('navfb').hidden = !store.sendFeedback;
-  if (!bike() && !(location.hash === '#feedback' && store.sendFeedback)) {
-    $('view').innerHTML =
-      `<section><h2>Add your bike to start</h2><p>You need its name and the odometer reading.</p><div class="row"><button class="b p" data-a="bike" ${store.canSave() ? '' : 'disabled'}>Add my bike</button><button class="b" data-a="demo">Look around with sample data</button>${store.canSave() ? '<button class="b" data-a="restore">Restore a backup</button>' : ''}</div>${store.canSave() ? '' : '<p class="mut">Saving is not available in this view. Open the page while signed in to Claude to keep your own log.</p>'}${ask()}${store.sendFeedback ? '<p><a href="#feedback">Feedback and account</a></p>' : ''}</section>`;
+  const h = page();
+  if (!h) {
+    $('view').innerHTML = garage();
     return;
   }
-  const at = location.hash.slice(1),
-    h = V[at] && (at !== 'feedback' || store.sendFeedback) ? at : 'due';
   document
     .querySelectorAll('nav a')
     .forEach((a) => (a.hash === '#' + h ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
@@ -392,14 +391,50 @@ const C = (id, label, on, hint = '') =>
   `<label class="ck"><input type="checkbox" id="f-${id}" ${on ? 'checked' : ''}><span>${label}${hint ? `<br><small>${hint}</small>` : ''}</span></label>`;
 const S = (id, label, o, v) =>
   `<label>${label}<select id="f-${id}">${o.map(([k, n]) => `<option value="${esc(k)}"${String(k) === String(v) ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
+/* Brand and model lists. OTHER opens a box to type a name that is not listed. */
+const OTHER = '~other';
+const autoName = (brand, model) => [brand, model].filter(Boolean).join(' ').slice(0, 60);
+const options = (l, ask) => [['', ask], ...l.map((x) => [x, x]), [OTHER, 'Other']];
+const brandList = (type) => options(Object.keys(MODELS[type]), 'Choose a brand');
+const modelList = (type, brand) => options(MODELS[type][brand] || [], 'Choose a model');
+const listed = (l, v) => (!v ? '' : l?.includes(v) ? v : OTHER);
+const refill = (i, l) =>
+  (g(i).innerHTML = l.map(([k, n]) => `<option value="${esc(k)}">${esc(n)}</option>`).join(''));
+/* Keeps the vehicle form in step after "changed" was edited: type decides the brands, brand decides the models. */
+function vehicleLists(changed) {
+  if (changed === 'type') refill('brand', brandList(g('type').value));
+  if (changed === 'type' || changed === 'brand') {
+    refill('model', modelList(g('type').value, g('brand').value));
+    // An unlisted brand has no models to choose from, so go straight to typing one.
+    if (g('brand').value === OTHER) g('model').value = OTHER;
+    g('model2').value = '';
+  }
+  if (changed === 'type') g('brand2').value = '';
+  const own = g('brand').value === OTHER;
+  g('brand2').parentElement.hidden = !own;
+  g('model').parentElement.hidden = own || !g('brand').value;
+  g('model2').parentElement.hidden = g('model').value !== OTHER;
+}
 const FORMS = {
   restore: () => [
     'Restore backup',
     '<p>In the other copy of this app, open History and choose Copy backup. Then paste it here.</p><label>Backup<textarea id="f-json" rows="5"></textarea></label><p class="mut">Entries you already have here stay. The same entry in the backup replaces it.</p>',
   ],
   bike: (r) => [
-    'Your bike',
-    F('name', 'Bike name', 'text', r.name, 'maxlength="60" placeholder="Pulsar 150"') +
+    r.id ? 'Your vehicle' : 'Add a vehicle',
+    S('type', 'Type', TYPES, typeOf(r)) +
+      S('brand', 'Brand', brandList(typeOf(r)), listed(Object.keys(MODELS[typeOf(r)]), r.brand)) +
+      F('brand2', 'Brand name', 'text', r.brand, 'maxlength="30"') +
+      S('model', 'Model', modelList(typeOf(r), r.brand), listed(MODELS[typeOf(r)][r.brand], r.model)) +
+      F('model2', 'Model name', 'text', r.model, 'maxlength="40"') +
+      F(
+        'name',
+        'Your own name for it (optional)',
+        'text',
+        r.name === autoName(r.brand, r.model) ? '' : r.name,
+        'maxlength="60" placeholder="Dad\'s car"',
+        'Useful when you have two of the same model.',
+      ) +
       (r.id
         ? ''
         : F('odo', 'Odometer now (km)', 'num', '') +
@@ -426,7 +461,7 @@ const FORMS = {
             ],
             60,
           ) +
-          '<p class="mut">That is enough to start 11 common reminders, such as oil, chain, brake pads and tyres. The last service sets the oil, brake and tyre ones and the rest count from today. Correct any of them later.</p>'),
+          '<p class="mut">That is enough to start 11 common reminders for this type of vehicle. The last service sets the oil, brake and tyre ones and the rest count from today. Correct any of them later.</p>'),
   ],
   odo: (r) => [
     'Odometer reading',
@@ -434,7 +469,7 @@ const FORMS = {
       F('date', 'Date', 'date', r.date || today()),
   ],
   fuel: (r) => [
-    'Petrol',
+    'Fuel',
     F('amt', 'Amount (₹)', 'num', r.amt) +
       (r.id
         ? ''
@@ -519,7 +554,9 @@ function show(kind, rec = {}, vals) {
     for (const [k, v] of Object.entries(vals)) {
       const e = $(k);
       if (e) e.type === 'checkbox' ? (e.checked = v) : (e.value = v);
+      if (kind === 'bike') vehicleLists(k.slice(2));
     }
+  if (kind === 'bike') vehicleLists();
   if (g('once')) rep();
   if (kind === 'fuel' && !rec.id && !vals && num('amt') && num('price') && !num('l')) {
     touch = ['amt', 'price'];
@@ -586,7 +623,7 @@ function km(date, id, v = pos('km', 'Enter the odometer reading in km.')) {
 }
 const fuelRec = (x) => ({ kind: 'fuel', bike: bike().id, date: today(), km: null, full: false, missed: false, at: Date.now(), ...x });
 const freeKm = (k, id) =>
-  need(k == null || !mine('fuel').some((f) => f.id !== id && f.km === k), 'You already logged petrol at this odometer reading.');
+  need(k == null || !mine('fuel').some((f) => f.id !== id && f.km === k), 'You already logged fuel at this odometer reading.');
 function svcRec(x) {
   const e = kmFor(x.date);
   return {
@@ -616,38 +653,47 @@ async function save() {
     } catch {}
     const ok = Array.isArray(list) && list.every((x) => /^[\w-]{1,80}$/.test(x?.id) && /^(bike|fuel|svc|odo|task|wish)$/.test(x.kind));
     need(ok && list.length, 'That is not a backup from this app. Copy it again and paste all of it.');
-    // Bikes go last, so a half-finished restore does not show a bike with gaps.
+    // Vehicles go last, so a half-finished restore does not show one with gaps.
     list.sort((a, b) => (a.kind === 'bike') - (b.kind === 'bike'));
     return putAll(list.map((x) => [x.id, x]));
   }
   if (kind === 'bike') {
-    const name = txt('name');
-    need(name, 'Enter a name for the bike.');
-    if (rec.id) return put(id, { ...rec, name });
+    const type = g('type').value,
+      pickd = (i) => (g(i).value === OTHER ? txt(i + '2') : g(i).value),
+      brand = pickd('brand'),
+      model = pickd('model'),
+      name = txt('name') || autoName(brand, model);
+    // Vehicles from before brands existed may keep just their name.
+    if (!rec.id || brand || g('brand').value) {
+      need(brand, g('brand').value ? 'Enter the brand name.' : 'Choose a brand.');
+      need(model, g('model').value ? 'Enter the model name.' : 'Choose a model.');
+    }
+    need(name, 'Choose a brand and model, or enter a name.');
+    if (rec.id) return put(id, { ...rec, type, brand, model, name });
     const odo = pos('odo', 'Enter the odometer reading in km.');
     const monthly = +g('monthly').value,
       ago = +g('ago').value,
       then = addTo(today(), -ago, 'days'),
       old = Math.max(0, Math.round(odo - (monthly / 30) * ago));
     await putAll(
-      START.map(([n, k, e, u], i) => {
-        const s = ago && [0, 1, 3, 4].includes(i);
+      START[type].map((t, i) => {
+        const s = ago && t.svc;
         return [
           id + '-t' + i,
           {
             kind: 'task',
             bike: id,
-            name: n,
-            everyKm: k || null,
-            every: e || null,
-            unit: u || 'months',
+            name: t.name,
+            everyKm: t.km || null,
+            every: t.every || null,
+            unit: t.unit || 'months',
             baseDate: s ? then : today(),
             baseKm: s ? old : odo,
           },
         ];
       }),
     );
-    await put(id, { kind, name, odo, odoDate: today(), monthly });
+    await put(id, { kind, type, brand, model, name, odo, odoDate: today(), monthly });
     pick(id);
     return;
   }
@@ -732,7 +778,7 @@ async function save() {
 function pick(id) {
   cur = id;
   try {
-    demo || localStorage.setItem('bike', id);
+    localStorage.setItem('bike', id);
   } catch {}
   render();
 }
@@ -757,6 +803,7 @@ $('form').onsubmit = async (e) => {
 $('form').oninput = (e) => {
   const id = e.target.id.slice(2);
   third(id);
+  if (open.kind === 'bike' && ['type', 'brand', 'model'].includes(id)) vehicleLists(id);
   if (id === 'once') rep();
   // An older odometer reading tells us roughly when the job was done.
   if (id === 'date') open.dated = true;
@@ -859,7 +906,7 @@ async function quickLog(text) {
     const k = q.km == null ? null : km(date, null, q.km);
     freeKm(k);
     await put(id, fuelRec({ amt, l, km: k, full: q.full, date }));
-    return toast(`${rs(amt)} petrol, ${nf(l, 2)} l${k ? ', ' + nf(k) + ' km' : ''}${q.full ? ', full tank' : ''}`, undo(id), edit(id));
+    return toast(`${rs(amt)} fuel, ${nf(l, 2)} l${k ? ', ' + nf(k) + ' km' : ''}${q.full ? ', full tank' : ''}`, undo(id), edit(id));
   }
   const jobs = q.tasks.length === 1 && /general service/i.test(all.get(q.tasks[0]).name) ? serviceJobs(q.tasks[0]) : q.tasks;
   if (q.cost == null || q.pasted || jobs.length > q.tasks.length)
@@ -937,7 +984,6 @@ document.addEventListener('change', (e) => {
 });
 /* keeps a half-filled form when the page updates */
 const state = () => ({
-  demo,
   qt: $('qt')?.value,
   open: open && { kind: open.kind, rec: open.rec },
   vals:
@@ -973,16 +1019,10 @@ document.addEventListener('click', async (e) => {
   const a = b.dataset.a,
     r = all.get(b.dataset.id);
   if (a === 'close') shut();
-  else if (a === 'demo') {
-    demo = true;
-    seed();
+  else if (a === 'add') show('bike', { type: b.dataset.type });
+  else if (a === 'open') {
+    pick(b.dataset.id);
     location.hash = '#due';
-    render();
-  } else if (a === 'exit') {
-    demo = false;
-    all = new Map(live);
-    cur = null;
-    render();
     scrollTo(0, 0);
   } else if (a === 'done') {
     if (/general service/i.test(r.name)) return show('svc', { tasks: serviceJobs(r.id), title: r.name });
@@ -999,7 +1039,7 @@ document.addEventListener('click', async (e) => {
     guard(async () => {
       const l = +(amt / p).toFixed(2);
       await put(id, fuelRec({ amt, l }));
-      toast(`${rs(amt)} petrol, ${nf(l, 2)} l`, edit(id, 'Add km'), undo(id));
+      toast(`${rs(amt)} fuel, ${nf(l, 2)} l`, edit(id, 'Add km'), undo(id));
     });
   } else if (a === 'amt') {
     g('amt').value = b.dataset.amt;
@@ -1040,7 +1080,7 @@ document.addEventListener('click', async (e) => {
     const x = open.rec;
     if (x.kind === 'bike' && sure !== x.id) {
       sure = x.id;
-      b.textContent = 'Delete bike and all its entries?';
+      b.textContent = 'Delete vehicle and all its entries?';
       setTimeout(() => {
         sure = null;
         if (b.isConnected) b.textContent = 'Delete';
@@ -1052,6 +1092,7 @@ document.addEventListener('click', async (e) => {
     try {
       await removeAll(gone);
       shut();
+      if (x.kind === 'bike') location.hash = '';
       toast('Deleted', ['Undo', () => putAll(gone.map((i) => [i.id, i]))]);
     } catch (z) {
       $('err').textContent = why(z);
@@ -1074,7 +1115,7 @@ document.addEventListener('click', async (e) => {
         .sort(newest)
         .map((x) =>
           x.kind === 'fuel'
-            ? ['Petrol', x.date, x.km, '', x.amt, x.l, x.full ? 'yes' : 'no', '', '']
+            ? ['Fuel', x.date, x.km, '', x.amt, x.l, x.full ? 'yes' : 'no', '', '']
             : x.kind === 'odo'
               ? ['Odometer', x.date, x.km]
               : [
@@ -1113,88 +1154,36 @@ $('pick').onchange = (e) => {
 };
 $('stone').onclick = () => {
   if (bike()) show('odo');
-  else if (store.canSave()) show('bike');
 };
 addEventListener('hashchange', () => {
   render();
   loadAdmin();
 });
 
-function seed() {
-  all = new Map();
-  cur = 'demo';
-  const n = today(),
-    ago = (d) => addTo(n, -d, 'days'),
-    add = (id, x) => all.set(id, { id, bike: 'demo', ...x });
-  all.set('demo', { id: 'demo', kind: 'bike', name: 'Pulsar 150 (sample)', odo: 18200, odoDate: ago(120) });
-  [
-    [118, 18240, 11, 1],
-    [104, 18735, 10.4, 1],
-    [92, 18990, 4.8, 0],
-    [85, 19230, 5.6, 1],
-    [70, 19722, 10.3, 1],
-    [55, 20205, 10.2, 1],
-    [41, 20480, 4.75, 0],
-    [30, 20695, 5.5, 1],
-    [16, 21150, 9.4, 1],
-    [4, 21560, 9.7, 1],
-  ].forEach(([d, km, l, f], i) => add('f' + i, { kind: 'fuel', date: ago(d), km, l, amt: Math.round(l * 105), full: !!f, missed: false }));
-  START.forEach(([name, k, e, u], i) =>
-    add('t' + i, {
-      kind: 'task',
-      name,
-      everyKm: k || null,
-      every: e || null,
-      unit: u || 'months',
-      ...({
-        0: { baseKm: 17900, baseDate: ago(130) },
-        1: { baseKm: 17900, baseDate: ago(130) },
-        3: { baseKm: 17900, baseDate: ago(130) },
-        4: { baseKm: 19000, baseDate: ago(92) },
-        9: { baseDate: ago(300), baseKm: null },
-      }[i] || {}),
-    }),
-  );
-  add('t20', { kind: 'task', name: 'Rear tyre change', once: true, dueKm: 24000, dueDate: null, baseKm: 18200, baseDate: ago(120) });
-  [
-    ['Chain clean and lube', 150, 'Service', 20, 21020, ['t2']],
-    ['Foam wash', 120, 'Washing', 9, 21400, ['t8']],
-    ['Front brake pads', 480, 'Parts and tyres', 60, 20050, ['t3']],
-    ['Mobile holder', 650, 'Mods', 75, 19600, []],
-  ].forEach(([title, cost, cat, d, km, tasks], i) =>
-    add('s' + i, { kind: 'svc', title, cost, cat, date: ago(d), km, tasks, shop: '', note: '', wish: i === 3 ? 'w2' : null }),
-  );
-  add('w0', { kind: 'wish', name: 'Crash guard', price: 1800, pri: 1, note: '' });
-  add('w1', { kind: 'wish', name: 'LED fog lamps', price: 2400, pri: 2, note: 'Check the wiring load first' });
-  add('w2', { kind: 'wish', name: 'Mobile holder', price: 700, pri: 1, note: '' });
-}
-
 store = openStore({
   items(m) {
-    live = m;
+    all = m;
     ready = true;
     note = '';
     login = false;
-    if (!demo) {
-      all = new Map(live);
-      render();
-      resume();
-      if (!adminData) loadAdmin();
-    }
+    render();
+    resume();
+    if (!adminData) loadAdmin();
   },
   photos() {
     photos = true;
-    if ((ready || demo) && !open) render();
+    if (ready && !open) render();
   },
   state(s) {
     if (s === 'login') {
       login = true;
       ready = false;
+      // The next sign-in starts at the list of vehicles.
+      if (location.hash) location.hash = '';
       adminData = null;
     } else if (s === 'slow') {
-      if (!demo)
-        $('view').innerHTML =
-          '<p class="note">Your logbook is taking a while to open. Check your connection. It appears here as soon as it loads.</p>';
+      $('view').innerHTML =
+        '<p class="note">Your logbook is taking a while to open. Check your connection. It appears here as soon as it loads.</p>';
       return;
     } else if (s === 'stale') {
       note = 'Your logbook could not be reached, so this may be out of date.';
@@ -1208,10 +1197,6 @@ store = openStore({
 window.claude?.hot?.ready?.((d) => {
   if (!d) return;
   pend = d;
-  if (d.demo && !bike()) {
-    demo = true;
-    seed();
-  }
   render();
-  if (ready || demo) resume();
+  if (ready) resume();
 });
