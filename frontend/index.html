@@ -1,14 +1,15 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Vehicle expense tracker</title>
-<meta name="claude:search" content="A logbook app for bikes and cars. The owner adds one or more vehicles, enters odometer readings and fuel fills to get real km per litre, logs services and costs, sees which maintenance jobs are due by distance or date, and keeps a wishlist of mods. Sky blue header with a yellow and white Indian kilometre stone showing the odometer. Also called a fuel log, service tracker or vehicle expense tracker.">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<meta name="claude:search" content="A logbook app for bikes and cars. The owner adds one or more vehicles, enters odometer readings and fuel fills to get real km per litre, logs services and costs, sees which maintenance jobs are due by distance or date, and keeps a wishlist of mods. Dark instrument cluster header with a service gauge and drum odometer. Also called a fuel log, service tracker or vehicle expense tracker.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101417">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Saira+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head><body>
-<header><div class="in hero"><div><a id="home" href="#" hidden>All vehicles</a><h1 id="title">Vehicle expense tracker</h1><select id="pick" aria-label="Choose vehicle" hidden></select><div id="figs"><p style="margin-top:12px">Real km per litre, service history and what your vehicles need next.</p></div></div>
-<button class="stone" id="stone" hidden><b id="sname">Odometer</b><strong id="odo">0</strong><i>km</i><span id="supd">Update</span></button></div><div class="road"></div></header>
-<nav id="nav" hidden><div class="in"><a href="#due">Due</a><a href="#petrol">Fuel</a><a href="#history">History</a><a href="#wishlist">Wishlist</a><a href="#feedback" id="navfb" hidden>Feedback</a></div></nav>
+<header><div class="in hero"><div><div class="top"><a id="home" href="#" hidden>All vehicles</a><select id="pick" aria-label="Choose vehicle" hidden></select></div><span id="kind" hidden></span><h1 id="title">Vehicle expense tracker</h1><div id="figs"><p style="margin-top:12px">Real km per litre, service history and what your vehicles need next.</p></div></div>
+<button class="stone" id="stone" hidden><svg viewBox="0 0 240 178" aria-hidden="true"><path class="trk" pathLength="100" d="M33.4 170A100 100 0 1 1 206.6 170"/><path class="redl" pathLength="100" d="M33.4 170A100 100 0 1 1 206.6 170"/><path class="val" pathLength="100" d="M33.4 170A100 100 0 1 1 206.6 170"/><path class="tick" pathLength="100" d="M45.5 163A86 86 0 1 1 194.5 163"/></svg><span class="face"><b id="sname">Odometer</b><strong id="odo" class="odo"></strong><i>km</i><span id="supd">Update</span></span><span class="ends"><i>Fresh</i><i>Service due</i></span></button></div></header>
+<nav id="nav" hidden><div class="in"><a href="#due"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18a9 9 0 1 1 16 0M12 14l4-5"/></svg>Due</a><a href="#petrol"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V5a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1v15M3 20h13M8 8h3M14 11h2a1 1 0 0 1 1 1v4a1.5 1.5 0 0 0 3 0V9l-3-3"/></svg>Fuel</a><a href="#history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v5l3 2M4 12a8 8 0 1 0 3-6L4 8M4 4v4h4"/></svg>History</a><a href="#wishlist"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v16l-5-4-5 4z"/></svg>Wishlist</a><a href="#feedback" id="navfb" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H10l-4 4v-4H4z"/></svg>Feedback</a></div></nav>
 <main class="in"><p id="banner" class="note" hidden></p><div id="view"><p>Loading your logbook…</p></div></main>
 <dialog id="dlg"><form id="form" novalidate></form></dialog><div id="toast" role="status" hidden></div>
 <script type="module" src="js/app.js"></script>

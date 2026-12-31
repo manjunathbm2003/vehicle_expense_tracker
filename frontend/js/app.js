@@ -136,7 +136,20 @@ function amounts() {
 }
 
 /* ---------- views ---------- */
+/* Side views, drawn in the text colour. */
+const ART = {
+  bike: '<svg class="art" viewBox="0 0 200 112" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><g stroke-width="6"><circle cx="40" cy="80" r="26"/><circle cx="160" cy="80" r="26"/></g><path stroke-width="5" d="M160 80 137 30M137 30l-13-8M40 80l50-6"/><path stroke-width="6" d="M108 88H78L52 74"/><path stroke-width="4" d="M136 62c8-14 28-18 42-8"/></g><g fill="currentColor"><circle cx="40" cy="80" r="6"/><circle cx="160" cy="80" r="6"/><path d="M82 57h38l8 18-11 14H88l-9-14z"/><path d="M90 45c4-17 28-20 43-8l-7 17H92z"/><path d="M88 43 66 41 30 31l7 12 27 10 25 2z"/><path d="m140 29 13 4-2 13-10-3z"/></g></svg>',
+  car: '<svg class="art" viewBox="0 0 200 112" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M9 80c-2-16 4-24 25-28l23-19c5-4 11-6 19-6h36c9 0 15 2 21 7l20 17c23 2 36 8 38 20v11h-12a21 21 0 0 0-42 0H65a21 21 0 0 0-42 0H11zM52 51h36V35H76c-5 0-8 1-11 3zm43 0h43l-13-11c-4-3-8-5-14-5H95z"/><g fill="none" stroke="currentColor" stroke-width="6"><circle cx="44" cy="83" r="13"/><circle cx="158" cy="83" r="13"/></g></svg>',
+};
+/* Digits on drums, like a mechanical odometer. Leading zeros are dimmed. */
+const drums = (n) => {
+  const t = String(Math.round(n)),
+    pad = Math.max(0, 6 - t.length);
+  return '0'.repeat(pad).concat(t).replace(/./g, (d, i) => `<span${i < pad ? ' class="z"' : ''}>${d}</span>`);
+};
 function leftText(r) {
+  // For an overdue job, name only the limit that has passed.
+  if (r.state === 'over') r = { kl: r.kl <= 0 ? r.kl : null, dl: r.dl <= 0 ? r.dl : null };
   const p = [];
   if (r.kl != null) p.push(r.kl > 0 ? nf(r.kl) + ' km left' : r.kl === 0 ? 'due at this km' : nf(-r.kl) + ' km over');
   if (r.dl != null)
@@ -166,11 +179,11 @@ function page() {
 }
 function head() {
   const b = page() ? bike() : null;
-  $('nav').hidden = $('pick').hidden = $('stone').hidden = $('home').hidden = !b;
+  $('kind').hidden = $('nav').hidden = $('pick').hidden = $('stone').hidden = $('home').hidden = !b;
   const bs = bikes(),
     pk = $('pick');
   if (!b) {
-    $('title').textContent = bs.length ? 'Your vehicles' : 'Vehicle expense tracker';
+    $('title').textContent = bs.length ? 'Your garage' : 'Vehicle expense tracker';
     $('figs').innerHTML = `<p style="margin-top:12px">${bs.length ? 'Choose one to open its logbook.' : 'Real km per litre, service history and what your vehicles need next.'}</p>`;
     return;
   }
@@ -180,7 +193,9 @@ function head() {
     (store.logout ? '<option value="!">Sign out</option>' : '');
   $('title').textContent = b.name;
   const o = odoNow();
-  $('odo').textContent = nf(o);
+  $('odo').innerHTML = drums(o);
+  $('stone').setAttribute('aria-label', `Odometer ${nf(o)} km. Update it`);
+  $('kind').innerHTML = ART[typeOf(b)];
   $('sname').textContent = o > lastOdo() ? 'About' : 'Odometer';
   $('supd').textContent = o > lastOdo() ? 'Set exact km' : 'Update';
   const m = mileage(mine('fuel')),
@@ -194,17 +209,22 @@ function head() {
       .reduce((a, x) => a + x.cost, 0);
   const top = tasks().find((x) => x.r.state !== 'unset');
   const k = m.avg ?? m.est?.kmpl;
+  // The gauge shows how much of the next job's interval is used up.
+  $('stone').style.setProperty('--used', Math.min(100, (top?.r.f || 0) * 100));
+  $('stone').dataset.state = top?.r.state || 'ok';
   $('figs').innerHTML =
-    `<dl class="figs"><div><dt>${m.avg ? 'Average mileage' : m.est ? 'Estimated mileage' : 'Average mileage'}</dt><dd>${k ? nf(k, 1) + ' <small>km/l</small>' : '–'}</dd></div><div><dt>Running cost</dt><dd>${span >= 100 && cost ? '₹' + nf(cost / span, 2) + ' <small>per km</small>' : '–'}</dd></div></dl>${top ? `<p class="next">${top.r.state === 'over' ? 'Overdue' : 'Next'}: ${esc(top.t.name)}, ${leftText(top.r)}</p>` : ''}`;
+    `<dl class="figs"><div><dt>${m.avg ? 'Average mileage' : m.est ? 'Estimated mileage' : 'Average mileage'}</dt><dd>${k ? nf(k, 1) + ' <small>km/l</small>' : '–'}</dd></div><div><dt>Running cost</dt><dd>${span >= 100 && cost ? '₹' + nf(cost / span, 2) + ' <small>per km</small>' : '–'}</dd></div></dl>${top ? `<p class="next ${top.r.state}">${top.r.state === 'over' ? 'Overdue' : 'Next'}: ${esc(top.t.name)}, ${leftText(top.r)}</p>` : ''}`;
 }
 const V = {
   due() {
     const l = tasks(),
       set = l.filter((x) => x.r.state !== 'unset'),
       un = l.filter((x) => x.r.state === 'unset');
+    const left = (n, unit) =>
+      n == null ? '' : `<span${n <= 0 ? ' class="past"' : ''}><b>${nf(Math.abs(n))}</b> ${unit}${unit === 'day' && Math.abs(n) !== 1 ? 's' : ''} ${n < 0 ? 'over' : 'left'}</span>`;
     const li = ({ t, r }) =>
-      `<li><h3>${esc(t.name)}</h3><div class="${r.state === 'over' ? 'red' : 'mut'}">${{ over: 'Overdue', soon: 'Due soon', ok: '', unset: '' }[r.state]}</div><p class="mut" style="grid-column:1/-1">${r.state === 'unset' ? every(t) : leftText(r) + (r.when ? ', around ' + fd(r.when) : '') + (t.note ? '. ' + esc(t.note) : '')}</p>${r.state === 'unset' ? '' : `<div class="bar"><i class="${r.state}" style="width:${Math.min(100, r.f * 100)}%"></i></div>`}<div class="li-acts">${r.state === 'unset' ? `<button class="b s" data-a="task" data-id="${esc(t.id)}">Set when last done</button>` : `<button class="b s" data-a="done" data-id="${esc(t.id)}">Mark done</button><button class="b s" data-a="task" data-id="${esc(t.id)}">Edit</button>`}</div></li>`;
-    return `<section><div class="hd"><h2>What your ${word()} needs</h2><button class="b s" data-a="task">Add reminder</button></div>${set.length ? `<ul class="list">${set.map(li).join('')}</ul>` : '<p class="note">Set when a job was last done, and its countdown starts here.</p>'}${un.length ? `<div class="hd"><h2>When were these last done?</h2><button class="b s" data-a="allnow">Count all from today</button></div><p class="mut">Each countdown starts once you fill this in. If you don't remember, count from today.</p><ul class="list">${un.map(li).join('')}</ul>` : ''}<p class="mut">The intervals are starting points. Your owner's manual has the right ones for your ${word()}.</p></section>`;
+      `<li class="${r.state}"><div class="job"><h3>${esc(t.name)}</h3>${r.state === 'over' || r.state === 'soon' ? `<span class="chip ${r.state}">${r.state === 'over' ? 'Overdue' : 'Due soon'}</span>` : ''}</div>${r.state === 'unset' ? `<p class="mut">${every(t)}</p>` : `<p class="left">${left(r.kl, 'km')}${left(r.dl, 'day')}</p><div class="bar"><i class="${r.state}" style="width:${Math.min(100, r.f * 100)}%"></i></div>`}${r.when || t.note ? `<p class="mut">${[r.when ? 'Around ' + fd(r.when) : '', esc(t.note || '')].filter(Boolean).join('. ')}</p>` : ''}<div class="li-acts">${r.state === 'unset' ? `<button class="b s" data-a="task" data-id="${esc(t.id)}">Set when last done</button>` : `<button class="b s" data-a="done" data-id="${esc(t.id)}">Mark done</button><button class="b s q" data-a="task" data-id="${esc(t.id)}">Edit</button>`}</div></li>`;
+    return `<section><div class="hd"><h2>What your ${word()} needs</h2><button class="b s" data-a="task">Add reminder</button></div>${set.length ? `<ul class="jobsl">${set.map(li).join('')}</ul>` : '<p class="note">Set when a job was last done, and its countdown starts here.</p>'}${un.length ? `<div class="hd"><h2>When were these last done?</h2><button class="b s" data-a="allnow">Count all from today</button></div><p class="mut">Each countdown starts once you fill this in. If you don't remember, count from today.</p><ul class="jobsl">${un.map(li).join('')}</ul>` : ''}<p class="mut">The intervals are starting points. Your owner's manual has the right ones for your ${word()}.</p></section>`;
   },
   petrol() {
     const f = mine('fuel').sort((a, b) => newest(a, b) || (b.at || 0) - (a.at || 0)),
@@ -307,7 +327,7 @@ const every = (t) => {
 /* The fast ways in: one tap, one line, or one photo. */
 const quick = () =>
   `<div class="quick"><form id="qf"><input id="qt" aria-label="Quick entry" autocomplete="off" enterkeyhint="done" placeholder="500 840 full"><button class="b p">Log</button></form><p class="mut">Fuel amount, then the last 3 digits of the odometer if you like. Or type a job and its cost, such as "${word() === 'car' ? 'car wash 300' : 'chain lube 120'}".</p><div class="row">${amounts()
-    .map((a) => `<button class="b" data-a="tap" data-amt="${a}">₹${a} fuel</button>`)
+    .map((a) => `<button class="b" data-a="tap" data-amt="${a}">₹${nf(a)} fuel</button>`)
     .join(
       '',
     )}${photos ? `<label class="b">Photo of bill or odometer<input type="file" id="ph" accept="image/*" multiple></label>` : ''}<button class="b" data-a="svc">Service or cost</button></div></div>`;
@@ -334,9 +354,9 @@ function garage() {
       const top = tasks().find((x) => x.r.state !== 'unset'),
         over = top?.r.state === 'over',
         model = [b.brand, b.model].filter(Boolean).join(' ');
-      return `<li><button class="veh" data-a="open" data-id="${esc(b.id)}"><b>${esc(b.name)}</b><span class="mut">${typeOf(b) === 'car' ? 'Car' : 'Bike'}${model && model !== b.name ? ', ' + esc(model) : ''}, ${odoNow() > lastOdo() ? 'about ' : ''}${nf(odoNow())} km</span>${top ? `<span class="${over ? 'red' : 'mut'}">${over ? 'Overdue' : 'Next'}: ${esc(top.t.name)}</span>` : ''}</button></li>`;
+      return `<li><button class="veh" data-a="open" data-id="${esc(b.id)}">${ART[typeOf(b)]}<b>${esc(b.name)}</b><span class="mut">${model && model !== b.name ? esc(model) : typeOf(b) === 'car' ? 'Car' : 'Bike'}</span><span class="odo" aria-label="${odoNow() > lastOdo() ? 'About ' : ''}${nf(odoNow())} km">${drums(odoNow())}<i>km</i></span>${top ? `<span class="bar"><i class="${top.r.state}" style="width:${Math.min(100, top.r.f * 100)}%"></i></span><span class="${over ? 'red' : 'mut'}">${over ? 'Overdue' : 'Next'}: ${esc(top.t.name)}, ${leftText(top.r)}</span>` : ''}</button></li>`;
     });
-  return `<section>${bs.length ? `<ul class="garage">${bs.map(card).join('')}</ul>` : '<h2>Add your first vehicle</h2><p>Choose its brand and model and enter the odometer reading. You can add as many vehicles as you like.</p>'}<div class="row"><button class="b${bs.length ? '' : ' p'}" data-a="add" data-type="bike"${off}>Add bike</button><button class="b${bs.length ? '' : ' p'}" data-a="add" data-type="car"${off}>Add car</button>${can && !bs.length ? '<button class="b" data-a="restore">Restore a backup</button>' : ''}</div>${can ? '' : '<p class="mut">Saving is not available in this view. Open the page while signed in to Claude to keep your own log.</p>'}${store.sendFeedback ? '<p><a href="#feedback">Feedback and account</a></p>' : ''}</section>`;
+  return `<section>${bs.length ? `<ul class="garage">${bs.map(card).join('')}</ul>` : '<h2>Add your first vehicle</h2><p>Choose its brand and model and enter the odometer reading. You can add as many vehicles as you like.</p>'}<div class="addv"><button data-a="add" data-type="bike"${off}>${ART.bike}Add bike</button><button data-a="add" data-type="car"${off}>${ART.car}Add car</button></div><div class="row">${can && !bs.length ? '<button class="b" data-a="restore">Restore a backup</button>' : ''}</div>${can ? '' : '<p class="mut">Saving is not available in this view. Open the page while signed in to Claude to keep your own log.</p>'}${store.sendFeedback ? '<p><a href="#feedback">Feedback and account</a></p>' : ''}</section>`;
 }
 function render() {
   const b = $('banner');
@@ -363,7 +383,7 @@ function render() {
     foc = document.activeElement?.id,
     qt = $('qt')?.value,
     said = $('fm') && { k: $('fk').value, m: $('fm').value, at: $('fm').selectionStart };
-  $('view').innerHTML = (h === 'due' ? ask() + quick() : '') + V[h]();
+  $('view').innerHTML = (h === 'due' ? quick() + ask() : '') + V[h]();
   if (said && $('fm')) {
     $('fk').value = said.k;
     $('fm').value = said.m;
@@ -1023,6 +1043,10 @@ document.addEventListener('click', async (e) => {
   else if (a === 'open') {
     pick(b.dataset.id);
     location.hash = '#due';
+    // The needle sweeps once when a logbook opens, like a dash at ignition.
+    $('stone').classList.remove('sweep');
+    void $('stone').offsetWidth;
+    $('stone').classList.add('sweep');
     scrollTo(0, 0);
   } else if (a === 'done') {
     if (/general service/i.test(r.name)) return show('svc', { tasks: serviceJobs(r.id), title: r.name });
