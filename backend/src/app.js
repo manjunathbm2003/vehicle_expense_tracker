@@ -122,7 +122,7 @@ export async function buildApp({
       const go = google.begin();
       // The phone app signs in through the phone's browser and adds a key of its own.
       if (appId && /^[0-9a-f]{64}$/.test(request.query.app)) reply.setCookie('google_app', request.query.app, { ...kept, maxAge: 600 });
-      else reply.clearCookie('google_app', kept);
+      else if (request.cookies.google_app) reply.clearCookie('google_app', kept);
       return reply.setCookie('google', go.kept, { ...kept, maxAge: 600 }).redirect(go.url);
     });
     // One-time codes that carry a sign-in from the browser back to the app. They live two minutes, in memory.
@@ -150,7 +150,7 @@ export async function buildApp({
       const key = appId && request.cookies.google_app,
         back = (why) => (key ? toApp(reply, 'login=' + why) : reply.redirect('/?login=' + why));
       reply.clearCookie('google', kept);
-      reply.clearCookie('google_app', kept);
+      if (key) reply.clearCookie('google_app', kept);
       if (request.query.error) return back('cancelled');
       try {
         const who = await google.finish({ code: request.query.code, state: request.query.state, kept: request.cookies.google });

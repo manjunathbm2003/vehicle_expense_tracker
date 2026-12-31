@@ -7,6 +7,7 @@ frontend/          The screens (plain HTML, CSS and JavaScript, no build step)
   index.html
   style.css
   js/app.js        Screens, forms and one-tap entry
+  js/native.js     What differs inside the phone app
   js/vehicles.js   Brands, models and starting reminders for bikes and cars
   js/quick.js      Understands lines such as "500 840 full"
   js/calc.js       Mileage, odometer guesses and reminders
@@ -28,6 +29,9 @@ backend/           The server (Node.js, Fastify, Postgres)
   src/privacy.html The privacy page
   test/            Tests
   data/            Local database, made on first start. Not used when DATABASE_URL is set.
+mobile/            Turns the frontend into an iPhone and Android app
+  app.json         The app's id, name and server address
+  build.mjs        Makes and updates the app projects
 render.yaml        Hosting setup for Render
 ```
 
@@ -77,6 +81,26 @@ People turn these on under Due. At most once a week, and only when a job is over
 - **Email** needs an account at https://resend.com. Verify a domain there, then set `RESEND_API_KEY` and `EMAIL_FROM`. Without them the email choice is hidden.
 - **On Render's free plan** the server sleeps and cannot send anything. Have a free service such as https://cron-job.org open `https://<your app>.onrender.com/api/health` once a day, between 9:00 and 20:00 India time. That wakes the server, and it checks for due jobs right after starting.
 
+## iPhone and Android app
+
+The same frontend runs as an app through [Capacitor](https://capacitorjs.com). Put the server online first, because the app talks to it over https.
+
+You need Node.js 24 or newer. For Android, [Android Studio](https://developer.android.com/studio). For iPhone, a Mac with Xcode.
+
+1. In `mobile/app.json`, set `id` (such as `com.manju.garage`), `name` and `server`. The id can never change once the app is in a store.
+2. On the server, set `APP_ID` to the same id and restart it.
+3. In `mobile`, run `npm ci`, then `npm run setup`. This makes the `android` and `ios` projects. Commit them.
+4. Run `npm run android` or `npm run ios` to open the project, and press Run.
+
+After changing the frontend, run `npm run sync` and release a new version of the app. Changes to the server need no new version.
+
+Before you publish:
+
+- **Accounts:** Google Play charges once, Apple charges yearly.
+- **Apple and Google sign-in:** Apple usually wants a second sign-in that can hide the person's email, such as Sign in with Apple, in apps that offer Google sign-in. That is not built yet.
+- **Reminders:** the app offers the weekly email. Notifications in the app need Firebase and Apple's push service, which are not set up yet. On the website they work as before.
+- **Privacy:** both stores ask for a privacy page (`<server>/privacy`) and a way to delete the account in the app. Both exist.
+
 ## Feedback and marketing
 
 Sign in with an address from `ADMIN_EMAILS` and open the Feedback tab. Below the form are everyone's feedback and a button that copies the email list. The list holds only people who said yes to marketing email. Copy it again before each mailing, because people can change their answer, and put a way to unsubscribe in every email.
@@ -88,6 +112,7 @@ Data routes need the session cookie that sign-in sets.
 | Route | Does |
 |---|---|
 | `GET /api/auth/google`, `/api/auth/google/callback` | Google sign-in |
+| `POST /api/auth/app` | Finishes Google sign-in in the phone app |
 | `POST /api/signup`, `/api/login` | Email and password |
 | `POST /api/logout` | Sign out |
 | `GET`, `PUT`, `DELETE /api/me` | Who is signed in, their email choice, delete the account |
