@@ -43,6 +43,24 @@ const MIGRATIONS = [
   );
   CREATE INDEX feedback_by_user ON feedback (user_id, created_at);
   CREATE INDEX feedback_by_date ON feedback (created_at);`,
+  `ALTER TABLE users
+    ADD COLUMN remind_email BOOLEAN NOT NULL DEFAULT false,
+    ADD COLUMN reminded_at TIMESTAMPTZ, -- the last weekly reminder
+    ADD COLUMN unsub UUID NOT NULL DEFAULT gen_random_uuid(); -- in the link that stops reminder emails
+  -- Browsers that asked for notifications.
+  CREATE TABLE devices (
+    endpoint TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE INDEX devices_by_user ON devices (user_id);
+  CREATE TABLE settings (name TEXT PRIMARY KEY, value JSONB NOT NULL);`,
+  // auth_id is the person's id in Neon Auth, for email and password accounts.
+  `ALTER TABLE users ADD COLUMN auth_id UUID UNIQUE;
+  ALTER TABLE users DROP CONSTRAINT users_check;
+  ALTER TABLE users ADD CONSTRAINT users_check CHECK (google_sub IS NOT NULL OR password IS NOT NULL OR auth_id IS NOT NULL);`,
 ];
 
 async function migrate(run, exec) {

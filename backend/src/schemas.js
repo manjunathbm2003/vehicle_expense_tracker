@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { pushAddress } from './push.js';
 
 // Postgres cannot store a NUL character.
 const text = (max) =>
@@ -83,5 +84,14 @@ export const login = z.object({
   password: z.string().min(10).max(200),
 });
 export const feedback = z.object({ kind: z.enum(['idea', 'bug', 'other']), message: text(2000).trim().min(1) });
-export const settings = z.object({ updates: z.boolean() });
+export const settings = z
+  .object({ updates: z.boolean().optional(), remind: z.boolean().optional() })
+  .refine((s) => s.updates !== undefined || s.remind !== undefined);
+export const device = z.object({
+  endpoint: z.string().max(1000).refine(pushAddress),
+  keys: z.object({ p256dh: z.string().regex(/^[\w-]{87}=?$/), auth: z.string().regex(/^[\w-]{22}={0,2}$/) }),
+});
+export const appLogin = z.object({ code: z.string().regex(/^[0-9a-f]{64}$/), key: z.string().regex(/^[0-9a-f]{64}$/) });
+export const deviceAddress = z.object({ endpoint: text(1000) });
+export const unsubscribe = z.object({ u: z.uuid() });
 export const photos = z.object({ jobs: z.array(text(80)).max(100), images: z.array(z.base64().max(3_000_000)).min(1).max(4) });

@@ -18,6 +18,9 @@ services:
       # Render asks for these. They are never stored in the repository.
       - key: DATABASE_URL
         sync: false
+      # Turns on sign-up with email and password. Leave empty for Google only.
+      - key: NEON_AUTH_BASE_URL
+        sync: false
       - key: GOOGLE_CLIENT_ID
         sync: false
       - key: GOOGLE_CLIENT_SECRET
@@ -25,4 +28,12 @@ services:
       - key: ADMIN_EMAILS
         sync: false
       - key: CONTACT_EMAIL
+        sync: false
+      # Only for weekly reminder emails. Leave empty to use notifications alone.
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      # Only for the iPhone and Android app. The id from mobile/app.json.
+      - key: APP_ID
         sync: false

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { buildApp } from '../src/app.js';
 import { openDb } from '../src/db.js';
 import { googleLogin } from '../src/google.js';
+import { neonAuth } from '../src/neon-auth.js';
 
 const fill = { kind: 'fuel', bike: 'b1', date: '2026-12-31', km: null, amt: 510, l: 4.64, full: false, missed: false };
 // One database for the whole file, because starting it is slow. Every setup() empties it first.
@@ -113,7 +114,7 @@ test('google sign in makes one account and turns passwords off', async () => {
     { app } = await setup({ google: g.login });
   const a = await g.signIn(app);
   assert.equal(a.to, '/');
-  assert.deepEqual((await a.call('GET', '/api/me')).json(), { email: 'rider@example.com', name: 'Rider', updates: null, admin: false, photos: false });
+  assert.deepEqual((await a.call('GET', '/api/me')).json(), { email: 'rider@example.com', name: 'Rider', updates: null, remind: false, admin: false, photos: false });
   await a.call('PUT', '/api/items/f1', fill);
   assert.equal((await (await g.signIn(app)).call('GET', '/api/items')).json().length, 1);
   assert.equal((await app.inject({ method: 'POST', url: '/api/signup', payload: {} })).statusCode, 404);
@@ -171,4 +172,81 @@ test('feedback, marketing consent and the owner view', async () => {
 test('privacy page shows the contact address', async () => {
   const { app } = await setup({ contact: 'hi@bike.example' });
   assert.match((await app.inject('/privacy')).body, /hi@bike\.example/);
+});
+
+/* A stand-in for Neon Auth. */
+function fakeNeon() {
+  const people = new Map();
+  const no = (statusCode, code) => Object.assign(new Error(code), { statusCode, code });
+  return {
+    people,
+    signUp: async ({ email, password }) => {
+      if (people.has(email)) throw no(409, 'exists');
+      people.set(email, { id: crypto.randomUUID(), email, password });
+      return people.get(email);
+    },
+    signIn: async ({ email, password }) => {
+      if (people.get(email)?.password !== password) throw no(403, 'wrong');
+      return people.get(email);
+    },
+    remove: async (id) => people.forEach((p, k) => p.id === id && people.delete(k)),
+  };
+}
+const pw = 'long enough pw';
+const post = (app, url, email, password = pw) => app.inject({ method: 'POST', url, payload: { email, password } });
+test('Neon Auth: sign up, sign in, and delete the account', async () => {
+  const neon = fakeNeon(),
+    { app } = await setup({ neon, google: fakeGoogle().login });
+  assert.equal((await app.inject('/api/config')).json().passwords, true);
+  const up = await post(app, '/api/signup', 'New@example.com');
+  assert.equal(up.statusCode, 200);
+  assert.equal(up.json().email, 'new@example.com');
+  assert.equal((await post(app, '/api/signup', 'new@example.com')).statusCode, 409);
+  assert.equal((await post(app, '/api/login', 'new@example.com', 'wrong password')).statusCode, 403);
+  const cookies = { session: (await post(app, '/api/login', 'new@example.com')).cookies[0].value };
+  assert.equal((await app.inject({ url: '/api/me', cookies })).json().email, 'new@example.com');
+  assert.equal((await app.inject({ method: 'DELETE', url: '/api/me', cookies })).statusCode, 204);
+  assert.equal(neon.people.size, 0);
+  assert.equal((await post(app, '/api/login', 'new@example.com')).statusCode, 403);
+});
+test('Neon Auth: an unchecked email never opens a Google account or the owner pages', async () => {
+  const neon = fakeNeon(),
+    g = fakeGoogle(),
+    { app } = await setup({ neon, google: g.login, admins: ['rider@example.com'] });
+  // Someone takes the address first. They are not the owner, and lose it when the real person arrives.
+  const first = await post(app, '/api/signup', 'rider@example.com');
+  assert.equal(first.json().admin, false);
+  assert.equal((await (await g.signIn(app)).call('GET', '/api/me')).json().admin, true);
+  assert.equal(neon.people.size, 0);
+  assert.equal((await app.inject({ url: '/api/me', cookies: { session: first.cookies[0].value } })).statusCode, 401);
+  assert.equal((await post(app, '/api/signup', 'rider@example.com')).statusCode, 409);
+  // Even an account made directly at Neon does not get in.
+  await neon.signUp({ email: 'rider@example.com', password: pw });
+  assert.equal((await post(app, '/api/login', 'rider@example.com')).statusCode, 409);
+});
+test('Neon Auth: closed sign-up stays closed', async () => {
+  const neon = fakeNeon(),
+    { app } = await setup({ neon, allowSignup: false });
+  await neon.signUp({ email: 'x@example.com', password: pw });
+  assert.equal((await post(app, '/api/signup', 'y@example.com')).statusCode, 403);
+  assert.equal((await post(app, '/api/login', 'x@example.com')).statusCode, 403);
+});
+test('Neon Auth: its refusals become clear answers', async (t) => {
+  const real = globalThis.fetch;
+  t.after(() => (globalThis.fetch = real));
+  const neon = neonAuth({ url: 'https://auth.example/db/auth', origin: 'http://localhost:3000' });
+  const who = { email: 'a@example.com', password: pw };
+  // Status and code as Neon sends them, then what the app should say.
+  for (const [call, status, code, want] of [
+    ['signIn', 401, 'INVALID_EMAIL_OR_PASSWORD', 403],
+    ['signUp', 422, 'USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL', 409],
+    ['signUp', 400, 'PASSWORD_TOO_LONG', 400],
+    ['signIn', 403, 'EMAIL_NOT_VERIFIED', 403],
+  ]) {
+    globalThis.fetch = async () => Response.json({ code, message: code === 'USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL' ? 'User already exists. Use another email.' : code }, { status });
+    await assert.rejects(neon[call](who), (e) => e.statusCode === want, code);
+  }
+  // No session yet, because the address has to be confirmed first.
+  globalThis.fetch = async () => Response.json({ token: null, user: { id: 'u1', email: who.email } });
+  await assert.rejects(neon.signUp(who), { statusCode: 403 });
 });

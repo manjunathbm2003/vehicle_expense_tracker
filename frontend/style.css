@@ -16,6 +16,9 @@
   --focus: light-dark(#0b66c3, #7cc4ff);
   --display: 'Saira Condensed', 'Arial Narrow', sans-serif;
   --tabs: 0px;
+  /* Space for the notch and the home bar. Older Android passes it in through the app. */
+  --top: max(env(safe-area-inset-top), var(--safe-area-inset-top, 0px));
+  --bottom: max(env(safe-area-inset-bottom), var(--safe-area-inset-bottom, 0px));
 }
 :root[data-theme='light'] {
   color-scheme: light;
@@ -40,6 +43,15 @@ body {
     'Trebuchet MS',
     sans-serif;
   overflow-x: clip;
+}
+/* Keeps the phone's clock readable while the page scrolls under it. */
+body::before {
+  content: '';
+  position: fixed;
+  z-index: 3;
+  inset: 0 0 auto;
+  height: var(--top);
+  background: #1c2328;
 }
 h1,
 h2,
@@ -92,6 +104,7 @@ textarea {
 
 /* ---------- header: the cluster ---------- */
 header {
+  padding-top: var(--top);
   color-scheme: dark;
   color: var(--ink);
   background: linear-gradient(#1c2328, #101417);
@@ -314,7 +327,7 @@ header {
 /* ---------- tabs ---------- */
 nav {
   position: sticky;
-  top: 0;
+  top: var(--top);
   z-index: 2;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
@@ -845,7 +858,7 @@ summary {
 /* ---------- phone: tabs under the thumb, forms as a sheet ---------- */
 @media (max-width: 700px) {
   body:has(#nav:not([hidden])) {
-    --tabs: calc(64px + env(safe-area-inset-bottom));
+    --tabs: calc(64px + var(--bottom));
   }
   .hero {
     grid-template-columns: minmax(0, 1fr);
@@ -890,7 +903,7 @@ summary {
     inset: auto 0 0;
     border-bottom: 0;
     border-top: 1px solid var(--line);
-    padding-bottom: env(safe-area-inset-bottom);
+    padding-bottom: var(--bottom);
   }
   nav .in {
     padding-inline: 4px;
@@ -915,7 +928,7 @@ summary {
     border-width: 1px 0 0;
   }
   form {
-    padding: 22px 18px calc(22px + env(safe-area-inset-bottom));
+    padding: 22px 18px calc(22px + var(--bottom));
   }
   .quick form,
   .plain {

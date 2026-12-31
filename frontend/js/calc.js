@@ -135,3 +135,31 @@ export function due(t, svcs, odo, now, perDay) {
     state: (kl != null && kl <= 0) || (dl != null && dl <= 0) ? 'over' : f >= 0.85 ? 'soon' : 'ok',
   });
 }
+/** A vehicle's reminders that are not finished, most urgent first: [{ t: the reminder, r: how it stands }] */
+export function jobs(vehicle, items, now) {
+  const rs = readings(vehicle, items),
+    perDay = rate(rs, now, vehicle.monthly),
+    odo = Math.max(...rs.map((r) => r.km), kmOn(now, rs, perDay)),
+    svcs = items.filter((x) => x.kind === 'svc');
+  return items
+    .filter((x) => x.kind === 'task')
+    .map((t) => ({ t, r: due(t, svcs, odo, now, perDay) }))
+    .filter((x) => x.r.state !== 'done')
+    .sort((a, b) => (b.r.f ?? -1) - (a.r.f ?? -1));
+}
+export function leftText(r) {
+  // For an overdue job, name only the limit that has passed.
+  if (r.state === 'over') r = { kl: r.kl <= 0 ? r.kl : null, dl: r.dl <= 0 ? r.dl : null };
+  const nf = (n) => n.toLocaleString('en-IN'),
+    p = [];
+  if (r.kl != null) p.push(r.kl > 0 ? nf(r.kl) + ' km left' : r.kl === 0 ? 'due at this km' : nf(-r.kl) + ' km over');
+  if (r.dl != null)
+    p.push(
+      r.dl > 0
+        ? r.dl + (r.dl === 1 ? ' day left' : ' days left')
+        : r.dl === 0
+          ? 'due today'
+          : -r.dl + (r.dl === -1 ? ' day over' : ' days over'),
+    );
+  return p.join(' or ');
+}

@@ -14,6 +14,9 @@ export async function checkPassword(password, stored) {
   return timingSafeEqual(await scrypt(password, Buffer.from(salt, 'hex'), 64), Buffer.from(hash, 'hex'));
 }
 
+/* The website sends a cookie. The phone app sends the same token in a header. */
+const tokenOf = (request) => request.cookies.session || /^Bearer ([\w-]{20,100})$/.exec(request.headers.authorization ?? '')?.[1];
+
 export function sessions(db, secure) {
   const cookie = { path: '/', httpOnly: true, sameSite: 'strict', secure, maxAge: LIFE };
   return {
@@ -23,9 +26,10 @@ export function sessions(db, secure) {
       // Only a hash is stored, so a copy of the database cannot be used to sign in.
       await db.query('INSERT INTO sessions VALUES ($1, $2, $3)', [sha(token), userId, new Date(Date.now() + LIFE * 1000)]);
       reply.setCookie('session', token, cookie);
+      return token;
     },
     async user(request) {
-      const token = request.cookies.session;
+      const token = tokenOf(request);
       if (!token) return null;
       const [user] = await db.query('SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = $1 AND s.expires_at > now()', [
         sha(token),
@@ -33,7 +37,8 @@ export function sessions(db, secure) {
       return user ?? null;
     },
     async end(request, reply) {
-      if (request.cookies.session) await db.query('DELETE FROM sessions WHERE token_hash = $1', [sha(request.cookies.session)]);
+      const token = tokenOf(request);
+      if (token) await db.query('DELETE FROM sessions WHERE token_hash = $1', [sha(token)]);
       reply.clearCookie('session', { path: '/' });
     },
   };

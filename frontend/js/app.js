@@ -1,6 +1,8 @@
-import { iso, today, dt, days, addTo, mileage, readings, rate, kmOn, dateAt, expandOdo, due } from './calc.js';
+import { iso, today, dt, days, addTo, mileage, readings, rate, kmOn, dateAt, expandOdo, jobs, leftText } from './calc.js';
 import { parseQuick, matchTasks } from './quick.js';
 import { openStore, inClaude } from './store.js';
+import { canPush, onIphone, blocked, subscription, subscribe } from './push.js';
+import { native, SERVER, onBack } from './native.js';
 import { TYPES, MODELS, START } from './vehicles.js';
 
 /* ---------- state ---------- */
@@ -23,6 +25,7 @@ let all = new Map(),
   note = '',
   login = false,
   adminData = null,
+  pushOn = false,
   store;
 try {
   cur = localStorage.getItem('bike');
@@ -147,30 +150,7 @@ const drums = (n) => {
     pad = Math.max(0, 6 - t.length);
   return '0'.repeat(pad).concat(t).replace(/./g, (d, i) => `<span${i < pad ? ' class="z"' : ''}>${d}</span>`);
 };
-function leftText(r) {
-  // For an overdue job, name only the limit that has passed.
-  if (r.state === 'over') r = { kl: r.kl <= 0 ? r.kl : null, dl: r.dl <= 0 ? r.dl : null };
-  const p = [];
-  if (r.kl != null) p.push(r.kl > 0 ? nf(r.kl) + ' km left' : r.kl === 0 ? 'due at this km' : nf(-r.kl) + ' km over');
-  if (r.dl != null)
-    p.push(
-      r.dl > 0
-        ? r.dl + (r.dl === 1 ? ' day left' : ' days left')
-        : r.dl === 0
-          ? 'due today'
-          : -r.dl + (r.dl === -1 ? ' day over' : ' days over'),
-    );
-  return p.join(' or ');
-}
-function tasks() {
-  const o = odoNow(),
-    s = mine('svc'),
-    p = perDay();
-  return mine('task')
-    .map((t) => ({ t, r: due(t, s, o, today(), p) }))
-    .filter((x) => x.r.state !== 'done')
-    .sort((a, b) => (b.r.f ?? -1) - (a.r.f ?? -1));
-}
+const tasks = () => jobs(bike(), mine(), today());
 /* The open tab of a vehicle's logbook, or null on the start page with all vehicles. */
 function page() {
   const at = location.hash.slice(1);
@@ -224,7 +204,7 @@ const V = {
       n == null ? '' : `<span${n <= 0 ? ' class="past"' : ''}><b>${nf(Math.abs(n))}</b> ${unit}${unit === 'day' && Math.abs(n) !== 1 ? 's' : ''} ${n < 0 ? 'over' : 'left'}</span>`;
     const li = ({ t, r }) =>
       `<li class="${r.state}"><div class="job"><h3>${esc(t.name)}</h3>${r.state === 'over' || r.state === 'soon' ? `<span class="chip ${r.state}">${r.state === 'over' ? 'Overdue' : 'Due soon'}</span>` : ''}</div>${r.state === 'unset' ? `<p class="mut">${every(t)}</p>` : `<p class="left">${left(r.kl, 'km')}${left(r.dl, 'day')}</p><div class="bar"><i class="${r.state}" style="width:${Math.min(100, r.f * 100)}%"></i></div>`}${r.when || t.note ? `<p class="mut">${[r.when ? 'Around ' + fd(r.when) : '', esc(t.note || '')].filter(Boolean).join('. ')}</p>` : ''}<div class="li-acts">${r.state === 'unset' ? `<button class="b s" data-a="task" data-id="${esc(t.id)}">Set when last done</button>` : `<button class="b s" data-a="done" data-id="${esc(t.id)}">Mark done</button><button class="b s q" data-a="task" data-id="${esc(t.id)}">Edit</button>`}</div></li>`;
-    return `<section><div class="hd"><h2>What your ${word()} needs</h2><button class="b s" data-a="task">Add reminder</button></div>${set.length ? `<ul class="jobsl">${set.map(li).join('')}</ul>` : '<p class="note">Set when a job was last done, and its countdown starts here.</p>'}${un.length ? `<div class="hd"><h2>When were these last done?</h2><button class="b s" data-a="allnow">Count all from today</button></div><p class="mut">Each countdown starts once you fill this in. If you don't remember, count from today.</p><ul class="jobsl">${un.map(li).join('')}</ul>` : ''}<p class="mut">The intervals are starting points. Your owner's manual has the right ones for your ${word()}.</p></section>`;
+    return `<section><div class="hd"><h2>What your ${word()} needs</h2><button class="b s" data-a="task">Add reminder</button></div>${set.length ? `<ul class="jobsl">${set.map(li).join('')}</ul>` : '<p class="note">Set when a job was last done, and its countdown starts here.</p>'}${un.length ? `<div class="hd"><h2>When were these last done?</h2><button class="b s" data-a="allnow">Count all from today</button></div><p class="mut">Each countdown starts once you fill this in. If you don't remember, count from today.</p><ul class="jobsl">${un.map(li).join('')}</ul>` : ''}<p class="mut">The intervals are starting points. Your owner's manual has the right ones for your ${word()}.</p>${weekly()}</section>`;
   },
   petrol() {
     const f = mine('fuel').sort((a, b) => newest(a, b) || (b.at || 0) - (a.at || 0)),
@@ -295,8 +275,63 @@ V.feedback = () => {
   const back = bike() ? '' : '<p><a href="#">Back</a></p>';
   if (!me) return `<section><h2>Tell us what to improve</h2><p>Sign in first, so we know whose log it is about.</p>${back}</section>`;
   return `<section>${back}<h2>Tell us what to improve</h2><form id="ff" class="plain"><label>What is it about?<select id="fk"><option value="idea">An idea</option><option value="bug">Something is broken</option><option value="other">Something else</option></select></label><label>Your feedback<textarea id="fm" rows="5" maxlength="2000" required></textarea></label><div class="row"><button class="b p">Send feedback</button></div></form>
-    <h2>Your account</h2><p>Signed in as ${esc(me.email)}</p><label class="ck"><input type="checkbox" id="upd" ${me.updates ? 'checked' : ''}><span>Email me news and offers</span></label><div class="row"><button class="b s" data-a="logout">Sign out</button><button class="b s" data-a="delacct">Delete my account</button></div><p class="mut"><a href="privacy">Privacy</a></p>${me.admin ? owner() : ''}</section>`;
+    <h2>Your account</h2><p>Signed in as ${esc(me.email)}</p><label class="ck"><input type="checkbox" id="upd" ${me.updates ? 'checked' : ''}><span>Email me news and offers</span></label>${weekly()}<div class="row"><button class="b s" data-a="logout">Sign out</button><button class="b s" data-a="delacct">Delete my account</button></div><p class="mut"><a href="${SERVER}/privacy">Privacy</a></p>${me.admin ? owner() : ''}</section>`;
 };
+/* Reminders outside the app. They cover every vehicle in the account. */
+function weekly() {
+  const me = store.me?.(),
+    c = store.config?.();
+  if (!me || !(c.push || c.email)) return '';
+  // Inside the phone app, notifications need Apple's and Google's own services. Email works there.
+  const push = c.push && !native;
+  if (!push && !c.email) return '';
+  const no = !push
+    ? ''
+    : canPush()
+      ? blocked()
+        ? 'Notifications are blocked for this site. Allow them in your browser settings first.'
+        : ''
+      : onIphone()
+        ? 'On iPhone, open this page in Safari, tap Share and choose Add to Home Screen. Then open it from there and turn this on.'
+        : 'This browser cannot show notifications here.';
+  return `<h2>Weekly reminder</h2><p>We remind you at most once a week, and only when something on any of your vehicles is overdue or due soon.</p>${push ? `<label class="ck"><input type="checkbox" id="rpush" ${pushOn ? 'checked' : ''}${no ? ' disabled' : ''}><span>Notify me on this device${no ? `<br><small>${no}</small>` : ''}</span></label>` : ''}${c.email ? `<label class="ck"><input type="checkbox" id="rmail" ${me.remind ? 'checked' : ''}><span>Email me at ${esc(me.email)}</span></label>` : ''}`;
+}
+async function setPush(on) {
+  try {
+    if (on) {
+      const s = await subscribe(store.config().push);
+      if (!s) return toast('Notifications stay off. Allow them in your browser to turn this on.');
+      try {
+        await store.addDevice(s);
+      } catch (e) {
+        await (await subscription())?.unsubscribe();
+        throw e;
+      }
+      pushOn = true;
+      toast('Reminders are on. A first notification is on its way.');
+    } else {
+      await forgetDevice();
+      toast('No more notifications on this device');
+    }
+  } catch (e) {
+    toast(e?.message || 'That did not work. Check your connection and try again.');
+  } finally {
+    render();
+  }
+}
+async function forgetDevice() {
+  const s = await subscription();
+  if (s) {
+    await store.removeDevice(s.endpoint);
+    await s.unsubscribe();
+  }
+  pushOn = false;
+}
+/* The next person to sign in here must not get this person's reminders. */
+async function signOut() {
+  await forgetDevice().catch(() => {});
+  await store.logout();
+}
 /* What the owner of the site sees below their own feedback form. */
 function owner() {
   if (!adminData) return '<h2>What people said</h2><p class="mut">Loading…</p>';
@@ -334,15 +369,15 @@ const quick = () =>
 const GOOGLE =
   '<svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
 /* Google sends people back with ?login=... when signing in did not work. */
-const loginNote =
-  {
+const LOGIN = {
     failed: 'Google sign-in did not work. Please try again.',
     cancelled: 'You did not finish signing in with Google.',
     closed: 'New accounts are turned off right now.',
-  }[new URLSearchParams(location.search).get('login')] || '';
+  },
+  loginNote = LOGIN[new URLSearchParams(location.search).get('login')] || '';
 if (location.search) history.replaceState(null, '', location.pathname + location.hash);
 const loginView = () =>
-  `<section id="login"><h2>Sign in to your logbook</h2>${loginNote ? `<p class="note" role="alert">${loginNote}</p>` : ''}${store.config().google ? `<p>Your log is saved to your account, so it is there on every phone and computer you use.</p><a class="b google" href="api/auth/google">${GOOGLE}Continue with Google</a>` : ''}${store.config().passwords ? passwordForm : ''}${store.config().google || store.config().passwords ? '' : '<p class="note">Sign-in is not set up yet. Please come back soon.</p>'}<p class="mut"><a href="privacy">How we handle your data</a></p></section>`;
+  `<section id="login"><h2>Sign in to your logbook</h2>${loginNote ? `<p class="note" role="alert">${loginNote}</p>` : ''}${store.config().google ? `<p>Your log is saved to your account, so it is there on every phone and computer you use.</p>${native ? `<button class="b google" data-a="google">${GOOGLE}Continue with Google</button>` : `<a class="b google" href="api/auth/google">${GOOGLE}Continue with Google</a>`}` : ''}${store.config().google && store.config().passwords ? '<p class="mut">Or use your email:</p>' : ''}${store.config().passwords ? passwordForm : ''}${store.config().google || store.config().passwords ? '' : '<p class="note">Sign-in is not set up yet. Please come back soon.</p>'}<p class="mut"><a href="${SERVER}/privacy">How we handle your data</a></p></section>`;
 const passwordForm = `<form id="lf" class="plain"><label>Email<input id="l-e" type="email" autocomplete="email" required></label><label>Password<input id="l-p" type="password" autocomplete="current-password" minlength="10" required><small>At least 10 characters.</small></label><p class="red" id="l-err" role="alert" hidden></p><div class="row"><button class="b p" value="in">Sign in</button><button class="b" value="new">Create account</button></div></form>`;
 /* The start page: only the vehicles, and ways to add more. */
 function garage() {
@@ -356,7 +391,7 @@ function garage() {
         model = [b.brand, b.model].filter(Boolean).join(' ');
       return `<li><button class="veh" data-a="open" data-id="${esc(b.id)}">${ART[typeOf(b)]}<b>${esc(b.name)}</b><span class="mut">${model && model !== b.name ? esc(model) : typeOf(b) === 'car' ? 'Car' : 'Bike'}</span><span class="odo" aria-label="${odoNow() > lastOdo() ? 'About ' : ''}${nf(odoNow())} km">${drums(odoNow())}<i>km</i></span>${top ? `<span class="bar"><i class="${top.r.state}" style="width:${Math.min(100, top.r.f * 100)}%"></i></span><span class="${over ? 'red' : 'mut'}">${over ? 'Overdue' : 'Next'}: ${esc(top.t.name)}, ${leftText(top.r)}</span>` : ''}</button></li>`;
     });
-  return `<section>${bs.length ? `<ul class="garage">${bs.map(card).join('')}</ul>` : '<h2>Add your first vehicle</h2><p>Choose its brand and model and enter the odometer reading. You can add as many vehicles as you like.</p>'}<div class="addv"><button data-a="add" data-type="bike"${off}>${ART.bike}Add bike</button><button data-a="add" data-type="car"${off}>${ART.car}Add car</button></div><div class="row">${can && !bs.length ? '<button class="b" data-a="restore">Restore a backup</button>' : ''}</div>${can ? '' : '<p class="mut">Saving is not available in this view. Open the page while signed in to Claude to keep your own log.</p>'}${store.sendFeedback ? '<p><a href="#feedback">Feedback and account</a></p>' : ''}</section>`;
+  return `<section>${bs.length ? `<ul class="garage">${bs.map(card).join('')}</ul>` : '<h2>Add your first vehicle</h2><p>Choose its brand and model and enter the odometer reading. You can add as many vehicles as you like.</p>'}<div class="addv"><button data-a="add" data-type="bike"${off}>${ART.bike}Add bike</button><button data-a="add" data-type="car"${off}>${ART.car}Add car</button></div><div class="row">${can && !bs.length ? '<button class="b" data-a="restore">Restore a backup</button>' : ''}</div>${can || !inClaude() ? '' : '<p class="mut">Saving is not available in this view. Open the page while signed in to Claude to keep your own log.</p>'}${store.sendFeedback ? '<p><a href="#feedback">Feedback and account</a></p>' : ''}</section>`;
 }
 function render() {
   const b = $('banner');
@@ -996,6 +1031,21 @@ const setUpdates = (on) =>
   });
 document.addEventListener('change', (e) => {
   if (e.target.id === 'upd') setUpdates(e.target.checked);
+  if (e.target.id === 'rpush') {
+    e.target.disabled = true;
+    setPush(e.target.checked);
+  }
+  if (e.target.id === 'rmail') {
+    const on = e.target.checked;
+    guard(async () => {
+      try {
+        await store.setRemind(on);
+        toast(on ? 'We will email you when something is due' : 'No more reminder emails');
+      } finally {
+        render();
+      }
+    });
+  }
   if (e.target.id === 'ph' && e.target.files.length) {
     const f = [...e.target.files];
     e.target.value = '';
@@ -1078,7 +1128,8 @@ document.addEventListener('click', async (e) => {
       await putAll(un.map((t) => [t.id, { ...t, baseDate: today(), baseKm: o }]));
       toast('Counting from today', ['Undo', () => putAll(un.map((t) => [t.id, t]))]);
     });
-  } else if (a === 'logout') guard(() => store.logout());
+  } else if (a === 'logout') guard(signOut);
+  else if (a === 'google') guard(() => store.google());
   else if (a === 'updates') setUpdates(!!b.dataset.v);
   else if (a === 'delacct') {
     if (confirm('Delete your account and every entry in it? This cannot be undone.')) guard(() => store.deleteAccount());
@@ -1170,7 +1221,7 @@ document.addEventListener('input', (e) => {
 });
 $('pick').onchange = (e) => {
   const v = e.target.value;
-  if (v === '!') return store.logout();
+  if (v === '!') return guard(signOut);
   if (v === '+' || v === '~') {
     head();
     show('bike', v === '~' ? bike() : {});
@@ -1184,7 +1235,21 @@ addEventListener('hashchange', () => {
   loadAdmin();
 });
 
+if (!inClaude())
+  subscription()
+    .then((s) => {
+      pushOn = !!s && !blocked();
+      if (pushOn && ready && !open) render();
+    })
+    .catch(() => {});
+onBack(() => {
+  if ($('dlg').open) shut();
+  else if (location.hash.length > 1) location.hash = '';
+  else return false;
+  return true;
+});
 store = openStore({
+  notice: (why) => toast(LOGIN[why] || LOGIN.failed),
   items(m) {
     all = m;
     ready = true;

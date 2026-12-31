@@ -10,13 +10,19 @@ frontend/          The screens (plain HTML, CSS and JavaScript, no build step)
   js/vehicles.js   Brands, models and starting reminders for bikes and cars
   js/quick.js      Understands lines such as "500 840 full"
   js/calc.js       Mileage, odometer guesses and reminders
+  js/push.js       Turns notifications on for a device
+  sw.js            Shows notifications when the app is closed
   js/store.js      Saves to the backend, or to Claude when opened there
 backend/           The server (Node.js, Fastify, Postgres)
   src/server.js    Starts everything
   src/app.js       The API
   src/auth.js      Passwords and sessions
   src/google.js    Continue with Google
+  src/neon-auth.js Email and password accounts, through Neon Auth
   src/db.js        Database connection and tables
+  src/reminders.js Weekly reminders
+  src/push.js      Sends notifications
+  src/mail.js      Sends email
   src/schemas.js   Checks every entry before it is saved
   src/photos.js    Reads bills and odometers from photos
   src/privacy.html The privacy page
@@ -43,7 +49,8 @@ Copy `backend/.env.example` to `backend/.env` and edit it.
 
 - **Use it from your phone on the same Wi-Fi:** set `HOST=0.0.0.0`, restart, and open `http://<your computer's IP>:3000`. Do this only on a network you trust, because it is not encrypted.
 - **Read bills from photos:** set `ANTHROPIC_API_KEY` to a key from https://platform.claude.com. Photos then go to Claude and each one is billed to that account. The default model keeps request data for 30 days; set `CLAUDE_MODEL` to use another.
-- **Google sign-in on your computer:** set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (step 2 below). Without them, you sign in with an email and password. That fallback is always off in production.
+- **Google sign-in on your computer:** set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (step 2 below). Without them, you sign in with an email and password.
+- **Email and password accounts:** kept by Neon Auth when `DATABASE_URL` and `NEON_AUTH_BASE_URL` are set (run `neon env pull` in `backend`). Online, also run `neon neon-auth domain add https://<your app>.onrender.com`, or sign-up is refused. Without Neon Auth, passwords stay in your own database and work only on your own computer.
 
 ## Put it online
 
@@ -62,6 +69,14 @@ The app runs on Render and the data lives in Neon, a hosted Postgres. Both have 
 
 With your own domain, also set `PUBLIC_URL=https://your.domain` in Render and add its redirect URI in Google.
 
+## Weekly reminders
+
+People turn these on under Due. At most once a week, and only when a job is overdue or due soon, they get a notification, an email or both.
+
+- **Notifications** need no setup. They work on `localhost` and on https addresses. On iPhone, the app must first be added to the Home Screen.
+- **Email** needs an account at https://resend.com. Verify a domain there, then set `RESEND_API_KEY` and `EMAIL_FROM`. Without them the email choice is hidden.
+- **On Render's free plan** the server sleeps and cannot send anything. Have a free service such as https://cron-job.org open `https://<your app>.onrender.com/api/health` once a day, between 9:00 and 20:00 India time. That wakes the server, and it checks for due jobs right after starting.
+
 ## Feedback and marketing
 
 Sign in with an address from `ADMIN_EMAILS` and open the Feedback tab. Below the form are everyone's feedback and a button that copies the email list. The list holds only people who said yes to marketing email. Copy it again before each mailing, because people can change their answer, and put a way to unsubscribe in every email.
@@ -73,11 +88,13 @@ Data routes need the session cookie that sign-in sets.
 | Route | Does |
 |---|---|
 | `GET /api/auth/google`, `/api/auth/google/callback` | Google sign-in |
-| `POST /api/signup`, `/api/login` | Email and password, on your own computer only |
+| `POST /api/signup`, `/api/login` | Email and password |
 | `POST /api/logout` | Sign out |
 | `GET`, `PUT`, `DELETE /api/me` | Who is signed in, their email choice, delete the account |
 | `GET /api/items` | All your entries |
 | `PUT`, `DELETE /api/items/:id` | Save or delete one entry |
+| `PUT /api/devices`, `POST /api/devices/remove` | Notifications on or off for one device |
+| `GET`, `POST /api/unsubscribe` | Stop reminder emails from the link in them |
 | `POST /api/feedback` | Send feedback |
 | `GET /api/admin` | Feedback and marketing list, owner only |
 | `POST /api/photos` | Read one to four photos |
