@@ -1,0 +1,28 @@
+# Render reads this file: New > Blueprint > pick this repository.
+services:
+  - type: web
+    name: bike-mileage-tracker
+    runtime: node
+    region: singapore
+    plan: free # sleeps after 15 quiet minutes. Change to starter to keep it awake.
+    buildCommand: npm ci --omit=dev --prefix backend
+    startCommand: node backend/src/server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "true"
+      # Render asks for these. They are never stored in the repository.
+      - key: DATABASE_URL
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: ADMIN_EMAILS
+        sync: false
+      - key: CONTACT_EMAIL
+        sync: false
